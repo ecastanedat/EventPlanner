@@ -1,0 +1,1209 @@
+<!doctype html>
+<!--
+================================================================================
+  Sales Events — Event Planner
+--------------------------------------------------------------------------------
+  Company : NI MW & NE Event Planner
+  Author  : Luis Castaneda
+  Created : 2026-11-28
+  File    : salesevents.html (single-file app: HTML, CSS and JavaScript)
+
+  Description
+    Plan sales events on a US map, assign them to sellers, and view them in a
+    quarterly / fiscal-year calendar (fiscal year runs Oct–Sep). Events are
+    saved to a JSON data file with Save / Save as, and received files can be
+    imported and merged.
+
+  External resources (pinned versions, loaded from cdn.jsdelivr.net)
+    d3 7.9.0 · topojson-client 3.1.0 · us-atlas 3.0.1 · html2canvas 1.4.1
+    (html2canvas loads only on the first PNG export)
+
+--------------------------------------------------------------------------------
+  Change log  (newest first; add a line for every change)
+--------------------------------------------------------------------------------
+  Date        Ver   Author           Change
+  ----------  ----  ---------------  -------------------------------------------
+  2026-11-28  1.11  Luis Castaneda   Event details (registration tracking
+                                     link, registration link, description);
+                                     Edit button in the Events list; floating
+                                     details card on calendar hover (click to
+                                     pin).
+  2026-11-28  1.10  Luis Castaneda   Renamed the app from index.html to
+                                     salesevents.html.
+  2026-11-28  1.9   Luis Castaneda   Added this file header and change log.
+  2026-11-28  1.8   Luis Castaneda   Calendar: "Export PNG" button (title,
+                                     legend and full grid at 2x resolution).
+  2026-11-28  1.7   Luis Castaneda   Code review: fixed CDN-failure crash, file
+                                     id injection, month validation, duplicate
+                                     ids, storage errors, double-click file
+                                     actions; restructured script; pinned CDN
+                                     versions; accessibility improvements.
+  2026-11-28  1.6   Luis Castaneda   Events list and import preview sorted by
+                                     seller, then state, month and name.
+  2026-11-28  1.5   Luis Castaneda   Calendar rows grouped by seller + state so
+                                     seller colors never mix.
+  2026-11-28  1.4   Luis Castaneda   Manual saving: Save / Save as buttons with
+                                     an unsaved-changes indicator (no autosave).
+  2026-11-28  1.3   Luis Castaneda   Calendar view by quarter (Q1 Oct–Dec …
+                                     Q4 Jul–Sep) or full fiscal year.
+  2026-11-28  1.2   Luis Castaneda   Sellers and seller colors; import a
+                                     received events.json and merge, with
+                                     overwrite / discard for repeated events.
+  2026-11-28  1.1   Luis Castaneda   Save events to a JSON data file (browser
+                                     file picker, Chrome / Edge).
+  2026-11-28  1.0   Luis Castaneda   First version: US map, event form, events
+                                     list and slide-12-style calendar.
+================================================================================
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sales Events</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  /* ===== Tokens ===== */
+  :root {
+    --navy: #192650;
+    --yellow: #FFD500;
+    --gray: #F5F6F8;
+    --line: #E4E6EB;
+    --muted: #6B7280;
+    --text: #0F1530;
+    --danger: #B42318;
+    --ok: #12B76A;
+    --radius: 8px;
+  }
+
+  /* ===== Base ===== */
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; }
+  body {
+    font-family: Inter, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--text);
+    background: #fff;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 0 40px; }
+  :focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
+
+  /* ===== Header & sections ===== */
+  header { padding: 56px 0 40px; border-bottom: 1px solid var(--line); }
+  .eyebrow {
+    font-size: 12px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--muted); display: flex; align-items: center; gap: 10px;
+  }
+  .eyebrow::before { content: ""; width: 24px; height: 3px; background: var(--yellow); border-radius: 2px; }
+  h1 { font-size: clamp(44px, 7vw, 88px); line-height: .95; letter-spacing: -.045em; font-weight: 700; margin: 18px 0 0; color: var(--navy); }
+  h1 span { color: var(--yellow); }
+  .lede { max-width: 520px; color: var(--muted); font-size: 17px; line-height: 1.55; margin: 20px 0 0; }
+
+  section { padding: 56px 0; border-bottom: 1px solid var(--line); }
+  .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; margin-bottom: 28px; flex-wrap: wrap; }
+  h2 { font-size: 28px; letter-spacing: -.03em; font-weight: 600; margin: 0; color: var(--navy); }
+  .num { font-size: 12px; font-weight: 600; letter-spacing: .14em; color: var(--muted); text-transform: uppercase; }
+  .empty { color: var(--muted); font-size: 15px; padding: 32px; background: var(--gray); border-radius: var(--radius); text-align: center; }
+
+  /* ===== Buttons ===== */
+  button.primary {
+    width: 100%; font: inherit; font-weight: 600; font-size: 15px; padding: 14px; border: 0; border-radius: var(--radius);
+    background: var(--navy); color: #fff; cursor: pointer; transition: background .15s, color .15s;
+  }
+  button.primary:hover { background: var(--yellow); color: var(--navy); }
+  button.ghost { font: inherit; font-size: 13px; font-weight: 600; color: var(--navy); background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; cursor: pointer; transition: border-color .15s, background .15s; }
+  button.ghost:hover { border-color: var(--navy); }
+  button.ghost:disabled { opacity: .5; cursor: not-allowed; }
+  button.ghost.accent { background: var(--yellow); border-color: var(--yellow); }
+  button.dark { background: var(--navy); border-color: var(--navy); color: #fff; }
+  button.dark:hover { background: var(--yellow); border-color: var(--yellow); color: var(--navy); }
+
+  /* ===== Plan an event: map + form ===== */
+  .hero { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 48px; align-items: start; }
+  .map-box { position: relative; }
+  #map { width: 100%; height: auto; display: block; }
+  #map path.state { fill: #E9EBEF; stroke: #fff; stroke-width: 1; cursor: pointer; transition: fill .15s ease; }
+  #map path.state.has-events { fill: #C5CADB; }
+  #map path.state:hover { fill: var(--navy); }
+  #map path.state.selected { fill: var(--yellow); }
+  .map-msg { color: var(--muted); font-size: 14px; padding: 80px 0; text-align: center; background: var(--gray); border-radius: var(--radius); }
+  .tooltip {
+    position: absolute; pointer-events: none; background: var(--navy); color: #fff;
+    font-size: 12px; font-weight: 500; padding: 6px 10px; border-radius: 6px;
+    transform: translate(-50%, -140%); white-space: nowrap; opacity: 0; transition: opacity .1s;
+  }
+
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 28px; }
+  .card h3 { margin: 0 0 4px; font-size: 18px; letter-spacing: -.02em; color: var(--navy); }
+  .card p.hint { margin: 0 0 22px; font-size: 14px; color: var(--muted); }
+  label.field { display: block; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 18px; }
+  label.field input, label.field select, label.field textarea {
+    display: block; width: 100%; margin-top: 8px; font: inherit; font-size: 15px; letter-spacing: 0; text-transform: none;
+    color: var(--text); padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; outline: none;
+    transition: border-color .15s;
+  }
+  label.field input:focus, label.field select:focus, label.field textarea:focus { border-color: var(--navy); }
+  label.field textarea { resize: vertical; min-height: 84px; line-height: 1.45; }
+  .opt { font-weight: 500; letter-spacing: 0; text-transform: none; color: #9CA3AF; }
+  button.link-btn { font: inherit; font-size: 14px; font-weight: 600; color: var(--navy); background: none; border: 0; padding: 0; margin: 0 0 18px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  button.link-btn:hover { text-decoration: underline; }
+  .details-fields { border-left: 3px solid var(--yellow); padding-left: 14px; margin-bottom: 8px; }
+  .form-actions { display: flex; gap: 8px; }
+  .form-actions button.ghost { padding: 0 18px; font-size: 15px; }
+  .editing-banner { font-size: 13px; color: var(--navy); background: var(--yellow); border-radius: 6px; padding: 8px 12px; margin: 0 0 18px; }
+  .checks { display: flex; gap: 20px; margin: 4px 0 24px; flex-wrap: wrap; }
+  .checks label { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+  .checks input { accent-color: var(--navy); width: 16px; height: 16px; }
+  .error { color: var(--danger); font-size: 13px; min-height: 18px; margin-top: 10px; }
+
+  /* ===== Events: file bar ===== */
+  .filebar { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; padding: 14px 16px; margin-bottom: 24px; background: var(--gray); border-radius: var(--radius); }
+  .file-status { font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 10px; }
+  .file-status b { color: var(--navy); font-weight: 600; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #C5CADB; flex: none; }
+  .dot.on { background: var(--ok); }
+  .dot.warn { background: var(--yellow); }
+  .dot.err { background: var(--danger); }
+  .file-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  /* ===== Events: list rows (also used in the import preview and repeat dialog) ===== */
+  .list { list-style: none; margin: 0; padding: 0; }
+  .list li { --c: #E4E6EB; display: grid; grid-template-columns: 56px 1fr auto auto; gap: 20px; align-items: center; padding: 16px 0; border-top: 1px solid var(--line); }
+  .list li:last-child { border-bottom: 1px solid var(--line); }
+  .badge { font-size: 12px; font-weight: 700; letter-spacing: .06em; background: var(--c); color: var(--navy); border-radius: 6px; padding: 6px 0; text-align: center; }
+  .ev-name { font-weight: 500; font-size: 16px; }
+  .ev-seller { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin-top: 4px; }
+  .ev-month { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+  .chip { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; background: var(--c); }
+  .tags { display: inline-flex; gap: 6px; margin-left: 10px; vertical-align: middle; }
+  .tag { font-size: 11px; font-weight: 600; color: var(--navy); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }
+  .tag.repeat { background: var(--yellow); border-color: var(--yellow); }
+  .remove { border: 0; background: none; color: var(--muted); font-size: 20px; cursor: pointer; width: 32px; height: 32px; border-radius: 6px; line-height: 1; }
+  .remove:hover { background: var(--gray); color: var(--navy); }
+  .row-actions { display: flex; align-items: center; gap: 4px; }
+  .edit { font: inherit; font-size: 13px; font-weight: 600; color: var(--navy); background: none; border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  .edit:hover { border-color: var(--navy); }
+  .ev-details { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .ev-details a { color: var(--navy); font-weight: 500; }
+  .ev-details .desc { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 640px; }
+
+  /* ===== Events: import preview ===== */
+  .import { border: 1px solid var(--navy); border-radius: 12px; padding: 24px; margin-bottom: 28px; }
+  .import-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+  .import-head h3 { margin: 0; font-size: 18px; letter-spacing: -.02em; color: var(--navy); }
+  .import-head p { margin: 4px 0 0; font-size: 14px; color: var(--muted); }
+
+  /* ===== Repeat dialog ===== */
+  dialog { border: 0; border-radius: 14px; padding: 28px; width: min(560px, 92vw); color: var(--text); }
+  dialog::backdrop { background: rgba(15, 21, 48, .45); }
+  dialog h3 { margin: 0 0 4px; font-size: 20px; letter-spacing: -.02em; color: var(--navy); }
+  dialog p { margin: 0 0 18px; font-size: 14px; color: var(--muted); }
+  dialog .list li { grid-template-columns: 56px 1fr auto; }
+  .dup-label { font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 14px 0 0; }
+  .dup-all { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 18px 0 20px; cursor: pointer; }
+  .dup-all input { accent-color: var(--navy); }
+  .dup-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+
+  /* ===== Calendar (slide 12 style) ===== */
+  .cal-controls { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
+  .seg { display: inline-flex; background: var(--gray); border-radius: 10px; padding: 4px; gap: 2px; flex-wrap: wrap; }
+  .seg button { font: inherit; font-size: 14px; font-weight: 600; color: var(--muted); background: none; border: 0; border-radius: 7px; padding: 8px 14px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; transition: background .15s, color .15s; }
+  .seg button:hover { color: var(--navy); }
+  .seg button.active { background: var(--navy); color: #fff; }
+  .seg-n { font-size: 11px; font-weight: 600; min-width: 18px; padding: 1px 5px; border-radius: 999px; background: #fff; color: var(--navy); text-align: center; }
+  .seg button.active .seg-n { background: var(--yellow); }
+  .fy-pick { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .fy-pick select { font: inherit; font-size: 14px; letter-spacing: 0; text-transform: none; color: var(--text); padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+
+  .cal-tools { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .export-msg { font-size: 13px; color: var(--danger); }
+  /* PNG export: while capturing, add breathing room and show the whole grid (no horizontal scroll). */
+  .cal-export.exporting { padding: 28px; background: #fff; }
+  .cal-export.exporting .chart-scroll { overflow: visible; }
+  .export-note { display: none; margin-top: 16px; font-size: 12px; color: var(--muted); }
+  .cal-export.exporting .export-note { display: block; }
+  .chart-top { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+  .chart-title { font-size: 22px; font-weight: 700; letter-spacing: -.02em; color: var(--navy); margin: 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px 22px; font-size: 13px; color: var(--muted); align-items: center; }
+  .legend span { display: inline-flex; align-items: center; gap: 8px; }
+  .legend .chip { width: 12px; height: 12px; }
+  .legend .swatch { width: 32px; height: 12px; border: 1.5px dashed var(--navy); border-radius: 4px; }
+  .legend em { color: var(--navy); font-weight: 500; }
+
+  .chart-scroll { overflow-x: auto; }
+  .grid { display: grid; gap: 4px; min-width: 640px; }
+  .corner { min-height: 40px; }
+  .cell { border-radius: 6px; min-height: 48px; }
+  .cell.head { background: var(--navy); color: #fff; font-weight: 600; font-size: 14px; display: flex; align-items: center; justify-content: center; min-height: 40px; }
+  .cell.row { --c: var(--yellow); background: var(--navy); color: #fff; font-weight: 600; font-size: 14px; display: flex; align-items: center; padding: 0 14px 0 18px; position: relative; overflow: hidden; }
+  .cell.row::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--c); }
+  .cell.body { background: var(--gray); padding: 4px; display: flex; flex-direction: column; gap: 4px; }
+  .pill {
+    --c: var(--yellow);
+    background: var(--c); color: var(--navy); font-size: 13px; font-weight: 500; text-align: center;
+    border-radius: 6px; padding: 6px 10px; border: 1.5px solid var(--c); line-height: 1.3;
+  }
+  .pill.fm { border: 1.5px dashed var(--navy); }
+  .pill.trade { font-style: italic; }
+  .pill { cursor: pointer; }
+  .pill:hover, .pill.active { box-shadow: 0 0 0 2px var(--navy); }
+
+  /* ===== Calendar: floating event card ===== */
+  .event-card {
+    position: fixed; z-index: 50; width: 320px; max-width: calc(100vw - 24px); background: #fff; color: var(--text);
+    border-radius: 12px; box-shadow: 0 12px 32px rgba(15, 21, 48, .18), 0 0 0 1px var(--line); overflow: hidden;
+    pointer-events: none; font-size: 14px;
+  }
+  .event-card.pinned { pointer-events: auto; }
+  .event-card .bar { height: 6px; background: var(--c); }
+  .event-card .body { padding: 16px 18px; }
+  .event-card h4 { margin: 0; font-size: 16px; letter-spacing: -.01em; color: var(--navy); padding-right: 24px; }
+  .event-card .meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .event-card .tags { margin: 10px 0 0; }
+  .event-card .desc { margin: 12px 0 0; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .event-card dl { margin: 12px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: 13px; }
+  .event-card dt { color: var(--muted); }
+  .event-card dd { margin: 0; overflow-wrap: anywhere; }
+  .event-card a { color: var(--navy); font-weight: 600; }
+  .event-card .none { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+  .event-card .hint { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; color: #9CA3AF; }
+  .event-card .close { position: absolute; top: 14px; right: 12px; border: 0; background: none; font-size: 18px; line-height: 1; color: var(--muted); cursor: pointer; display: none; }
+  .event-card.pinned .close { display: block; }
+
+  footer { padding: 32px 0 48px; color: var(--muted); font-size: 13px; }
+
+  /* ===== Small screens ===== */
+  @media (max-width: 900px) {
+    .wrap { padding: 0 20px; }
+    .hero { grid-template-columns: 1fr; }
+    .list li { grid-template-columns: 48px 1fr auto; }
+    .ev-month { grid-column: 2; grid-row: 2; }
+    .row-actions { grid-column: 3; grid-row: 1 / span 2; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div class="eyebrow">Midwest &amp; Northeast · Event Planner</div>
+    <h1>Sales Events<span>.</span></h1>
+    <p class="lede">Pick a state, name the event, choose the month. The plan and the quarterly calendar update as you go.</p>
+  </div>
+</header>
+
+<main>
+<section aria-labelledby="planTitle">
+  <div class="wrap">
+    <div class="section-head">
+      <h2 id="planTitle">Plan an event</h2>
+      <span class="num">01 — Select a state</span>
+    </div>
+    <div class="hero">
+      <div class="map-box" id="mapBox">
+        <svg id="map" viewBox="0 0 975 610" role="img" aria-label="Map of the United States. Click a state to select it, or use the State list in the form."></svg>
+        <div class="tooltip" id="tooltip" aria-hidden="true"></div>
+      </div>
+      <form class="card" id="eventForm" novalidate>
+        <h3 id="formTitle">New event</h3>
+        <p class="hint">Click a state on the map or choose it below.</p>
+        <p class="editing-banner" id="editingBanner" hidden>You're editing an existing event.</p>
+        <label class="field">Seller
+          <select id="seller" required><option value="">Select a seller</option></select>
+        </label>
+        <label class="field">State
+          <select id="state" required><option value="">Select a state</option></select>
+        </label>
+        <label class="field">Event name
+          <input id="name" type="text" placeholder="e.g. AI for Test — Lunch &amp; Learn" maxlength="80" required autocomplete="off">
+        </label>
+        <label class="field">Month
+          <input id="month" type="month" required placeholder="YYYY-MM">
+        </label>
+        <div class="checks">
+          <label><input type="checkbox" id="fm"> FM Supported</label>
+          <label><input type="checkbox" id="trade"> Tradeshow</label>
+        </div>
+        <button type="button" class="link-btn" id="detailsToggle" aria-expanded="false" aria-controls="detailsFields">+ Add details</button>
+        <div class="details-fields" id="detailsFields" hidden>
+          <label class="field">Registration tracking <span class="opt">(link to tracking sheet)</span>
+            <input id="regTracking" type="url" placeholder="https://…" maxlength="500" autocomplete="off">
+          </label>
+          <label class="field">Registration link <span class="opt">(optional)</span>
+            <input id="regLink" type="url" placeholder="https://…" maxlength="500" autocomplete="off">
+          </label>
+          <label class="field">Description <span class="opt">(optional, up to 500 characters)</span>
+            <textarea id="description" maxlength="500" rows="3" placeholder="Agenda, audience, speakers…"></textarea>
+          </label>
+        </div>
+        <div class="form-actions">
+          <button class="primary" type="submit" id="submitBtn">Add event</button>
+          <button type="button" class="ghost" id="cancelEdit" hidden>Cancel</button>
+        </div>
+        <div class="error" id="error" role="alert" aria-live="assertive"></div>
+      </form>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="eventsTitle">
+  <div class="wrap">
+    <div class="section-head">
+      <h2 id="eventsTitle">Events</h2>
+      <span class="num" id="count">02 — 0 events</span>
+    </div>
+    <div class="filebar">
+      <div class="file-status" aria-live="polite"><i class="dot" id="fileDot" aria-hidden="true"></i><span id="fileStatus"></span></div>
+      <div class="file-actions">
+        <button type="button" class="ghost accent" id="reconnect" hidden>Reconnect</button>
+        <button type="button" class="ghost" id="openFile">Open file…</button>
+        <button type="button" class="ghost" id="saveFile">Save</button>
+        <button type="button" class="ghost" id="saveAsFile">Save as…</button>
+        <button type="button" class="ghost dark" id="importFile">Import received file…</button>
+        <input type="file" id="importInput" accept=".json,application/json" hidden>
+      </div>
+    </div>
+    <div class="import" id="importPanel" hidden></div>
+    <div id="list"></div>
+  </div>
+</section>
+
+<section aria-labelledby="calendarTitle">
+  <div class="wrap">
+    <div class="section-head">
+      <h2 id="calendarTitle">Calendar</h2>
+      <span class="num">03 — By quarter or fiscal year</span>
+    </div>
+    <div id="chart"></div>
+  </div>
+</section>
+</main>
+
+<dialog id="dupDialog" aria-labelledby="dupTitle">
+  <form method="dialog">
+    <h3 id="dupTitle">Repeated event</h3>
+    <p id="dupInfo">This event is already in your list.</p>
+    <div class="dup-label">Yours</div>
+    <div id="dupMine"></div>
+    <div class="dup-label">Received</div>
+    <div id="dupTheirs"></div>
+    <label class="dup-all"><input type="checkbox" id="dupAll"> Apply my choice to all remaining repeats</label>
+    <div class="dup-actions">
+      <button class="ghost" value="cancel">Cancel merge</button>
+      <button class="ghost" value="discard">Discard (keep mine)</button>
+      <button class="ghost dark" value="overwrite">Overwrite with received</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="event-card" id="eventCard" role="tooltip" hidden></div>
+
+<footer><div class="wrap">Sales Events · use Save to write your data file. Until then, changes are kept as a backup in this browser.</div></footer>
+
+<!-- Pinned versions so an upstream release can't change the page. The app still works if these fail to load. -->
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+<script>
+(() => {
+"use strict";
+
+/* =====================================================================
+   1. Configuration
+   ===================================================================== */
+const STATES = {
+  "Alabama":"AL","Alaska":"AK","Arizona":"AZ","Arkansas":"AR","California":"CA","Colorado":"CO","Connecticut":"CT",
+  "Delaware":"DE","District of Columbia":"DC","Florida":"FL","Georgia":"GA","Hawaii":"HI","Idaho":"ID","Illinois":"IL",
+  "Indiana":"IN","Iowa":"IA","Kansas":"KS","Kentucky":"KY","Louisiana":"LA","Maine":"ME","Maryland":"MD",
+  "Massachusetts":"MA","Michigan":"MI","Minnesota":"MN","Mississippi":"MS","Missouri":"MO","Montana":"MT",
+  "Nebraska":"NE","Nevada":"NV","New Hampshire":"NH","New Jersey":"NJ","New Mexico":"NM","New York":"NY",
+  "North Carolina":"NC","North Dakota":"ND","Ohio":"OH","Oklahoma":"OK","Oregon":"OR","Pennsylvania":"PA",
+  "Rhode Island":"RI","South Carolina":"SC","South Dakota":"SD","Tennessee":"TN","Texas":"TX","Utah":"UT",
+  "Vermont":"VT","Virginia":"VA","Washington":"WA","West Virginia":"WV","Wisconsin":"WI","Wyoming":"WY"
+};
+// Seller → color. The key order is also the display/sort order.
+const SELLERS = {
+  "Paul A": "#8FE3CF",      // aqua green
+  "Sophronis M": "#A9D4F5", // light blue
+  "Luis C": "#F6E27A",      // maize
+  "Ken P": "#FFC48C",       // pastel orange
+  "Jeff S": "#C9B3F2"       // violet
+};
+const UNASSIGNED = { label: "Unassigned", color: "#E4E6EB" };
+const SELLER_ORDER = [...Object.keys(SELLERS), UNASSIGNED.label];
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const PERIODS = ["Q1", "Q2", "Q3", "Q4", "FY"]; // "FY" = full fiscal year
+const STORAGE_KEYS = { events: "salesEvents.v1", dirty: "salesEvents.v1.dirty", view: "salesEvents.view" };
+const MAP_DATA_URL = "https://cdn.jsdelivr.net/npm/us-atlas@3.0.1/states-10m.json";
+const MAP_SIZE = [975, 610];
+const HTML2CANVAS_URL = "https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"; // loaded on first PNG export
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;   // YYYY-MM
+const ID_RE = /^[\w.-]{1,40}$/;               // ids are written into HTML attributes, so keep them plain
+const FILE_TYPES = { types: [{ description: "Events file (JSON)", accept: { "application/json": [".json"] } }] };
+const CAN_SAVE_IN_PLACE = "showOpenFilePicker" in window && "showSaveFilePicker" in window; // Chrome / Edge
+
+/* =====================================================================
+   2. Utilities
+   ===================================================================== */
+const $ = id => document.getElementById(id);
+const HTML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const esc = value => String(value ?? "").replace(/[&<>"']/g, c => HTML_ESCAPES[c]);
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+const fillSelect = (select, values) => values.forEach(v => select.add(new Option(v, v)));
+function downloadBlob(blob, fileName) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = fileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+/** Load an external script once; later calls reuse the same promise. */
+const scriptLoads = new Map();
+function loadScript(url) {
+  if (!scriptLoads.has(url)) {
+    scriptLoads.set(url, new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = url;
+      s.onload = resolve;
+      s.onerror = () => { scriptLoads.delete(url); reject(new Error("Couldn't load the image exporter (offline?).")); };
+      document.head.append(s);
+    }));
+  }
+  return scriptLoads.get(url);
+}
+
+// localStorage can throw (private mode, quota). Never let that break the app.
+const storage = {
+  get(key, fallback) {
+    try { const raw = localStorage.getItem(key); return raw === null ? fallback : JSON.parse(raw); }
+    catch { return fallback; }
+  },
+  set(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); }
+    catch (err) { console.warn("Could not write browser storage:", err); }
+  }
+};
+
+/* =====================================================================
+   3. Months & fiscal calendar
+   Fiscal year runs Oct–Sep: Q1 = Oct–Dec, Q2 = Jan–Mar, Q3 = Apr–Jun, Q4 = Jul–Sep.
+   A "month index" is year * 12 + (month - 1), which makes ranges simple.
+   ===================================================================== */
+const monthIndex = ym => { const [y, m] = ym.split("-").map(Number); return y * 12 + (m - 1); };
+const fromMonthIndex = i => ({ year: Math.floor(i / 12), month: (i % 12) + 1 });
+const shortYear = year => String(year).slice(-2);
+const fiscalYearOfIndex = i => { const { year, month } = fromMonthIndex(i); return month >= 10 ? year + 1 : year; };
+const fiscalYearOf = ym => fiscalYearOfIndex(monthIndex(ym));
+const currentFiscalYear = () => { const d = new Date(); return fiscalYearOfIndex(d.getFullYear() * 12 + d.getMonth()); };
+/** First month index and length of a period ("Q1".."Q4" or "FY") in a fiscal year. */
+function periodRange(fy, period) {
+  const october = (fy - 1) * 12 + 9;
+  return period === "FY" ? { start: october, length: 12 } : { start: october + (Number(period[1]) - 1) * 3, length: 3 };
+}
+const inRange = (ym, { start, length }) => { const i = monthIndex(ym); return i >= start && i < start + length; };
+
+/* =====================================================================
+   4. Event rules: validation, sellers, repeats, sort order
+   Event shape: { id, seller, state, name, month: "YYYY-MM", fm, trade,
+                  regTracking, regLink, description }   (the last three are optional, "" when empty)
+   ===================================================================== */
+const MAX_NAME = 80, MAX_URL = 500, MAX_DESCRIPTION = 500;
+/**
+ * Accept only http(s) links (never javascript: and the like). A missing scheme gets https:// added.
+ * Returns the cleaned URL, "" for empty input, or null if the text isn't a valid web link.
+ */
+function cleanUrl(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return "";
+  try {
+    const url = new URL(/^[a-z][a-z\d+.-]*:/i.test(text) ? text : `https://${text}`);
+    return (url.protocol === "https:" || url.protocol === "http:") && url.hostname.includes(".") && url.href.length <= MAX_URL
+      ? url.href : null;
+  } catch { return null; }
+}
+const cleanText = (value, max) => (typeof value === "string" ? value.trim().slice(0, max) : "");
+const hasDetails = e => Boolean(e.regTracking || e.regLink || e.description);
+const sellerName = e => (SELLERS[e.seller] ? e.seller : UNASSIGNED.label);
+const sellerColor = name => SELLERS[name] || UNASSIGNED.color;
+const colorOf = e => sellerColor(sellerName(e));
+const bySellerName = (a, b) => SELLER_ORDER.indexOf(a) - SELLER_ORDER.indexOf(b);
+/** Seller, then state, then month, then name — the order used everywhere events are listed. */
+const listOrder = (a, b) => bySellerName(sellerName(a), sellerName(b)) || a.state.localeCompare(b.state)
+  || a.month.localeCompare(b.month) || a.name.localeCompare(b.name);
+/** Repeat rule: same state + month + name, ignoring case and spacing. */
+const repeatKey = e => `${e.state}|${e.month}|${e.name.toLowerCase().replace(/\s+/g, " ").trim()}`;
+const isIdentical = (a, b) => repeatKey(a) === repeatKey(b) && a.seller === b.seller && a.fm === b.fm && a.trade === b.trade
+  && a.regTracking === b.regTracking && a.regLink === b.regLink && a.description === b.description;
+
+const isValidEvent = e => e && typeof e === "object" && Object.hasOwn(STATES, e.state)
+  && typeof e.name === "string" && e.name.trim() !== "" && typeof e.month === "string" && MONTH_RE.test(e.month);
+
+/** Keep well-formed events only, in a clean shape, with safe and unique ids. */
+function normalize(list) {
+  const seen = new Set();
+  return (Array.isArray(list) ? list : []).filter(isValidEvent).map(e => {
+    let id = (typeof e.id === "string" || typeof e.id === "number") && ID_RE.test(String(e.id)) ? String(e.id) : newId();
+    if (seen.has(id)) id = newId();
+    seen.add(id);
+    return { id, seller: SELLERS[e.seller] ? e.seller : "", state: e.state, name: e.name.trim().slice(0, MAX_NAME),
+             month: e.month, fm: Boolean(e.fm), trade: Boolean(e.trade),
+             regTracking: cleanUrl(e.regTracking) || "", regLink: cleanUrl(e.regLink) || "",
+             description: cleanText(e.description, MAX_DESCRIPTION) };
+  });
+}
+
+/* =====================================================================
+   5. App state
+   ===================================================================== */
+let events = normalize(storage.get(STORAGE_KEYS.events, []));
+let dirty = Boolean(storage.get(STORAGE_KEYS.dirty, false)); // unsaved changes since the last Save
+let view = storage.get(STORAGE_KEYS.view, {});               // calendar view: { fy, period }
+if (!view || typeof view !== "object") view = {};
+let incoming = null;                                         // received file being previewed: { name, events, skipped }
+const dataFile = { handle: null, pending: null, lastSaved: null }; // pending = remembered, waiting for permission
+let busy = false;                                            // a file action is running
+
+const persistEvents = () => storage.set(STORAGE_KEYS.events, events);
+function setDirty(value) { dirty = value; storage.set(STORAGE_KEYS.dirty, value); updateStatus(); }
+function markChanged() { persistEvents(); setDirty(true); }
+function markSaved() { dataFile.lastSaved = new Date(); setDirty(false); }
+function replaceEvents(list) { events = list; persistEvents(); }
+
+/* =====================================================================
+   6. Data file: Open / Save / Save as / Reconnect
+   Uses the File System Access API where available; otherwise Save downloads a copy.
+   ===================================================================== */
+// Tiny IndexedDB key-value store: file handles can't go in localStorage.
+function idb(mode, fn) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("salesEvents", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("kv");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction("kv", mode);
+      const req = fn(tx.objectStore("kv"));
+      tx.oncomplete = () => { db.close(); resolve(req.result); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    };
+  });
+}
+const getStoredHandle = () => idb("readonly", s => s.get("file"));
+const storeHandle = h => idb("readwrite", s => s.put(h, "file"));
+
+function updateStatus(error = "") {
+  const fileName = h => `<b>${esc(h.name)}</b>`;
+  const unsaved = dirty ? " · <b>Unsaved changes</b>" : "";
+  const time = dataFile.lastSaved
+    ? " · saved " + dataFile.lastSaved.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  let tone = dirty ? "warn" : "", text;
+  if (error) { tone = "err"; text = error; }
+  else if (!CAN_SAVE_IN_PLACE) text = "This browser can't save to a file in place, so Save downloads a copy (Chrome or Edge can save in place)." + unsaved;
+  else if (dataFile.handle) { if (!dirty) tone = "on"; text = fileName(dataFile.handle) + (dirty ? unsaved : " · All changes saved" + time); }
+  else if (dataFile.pending) { tone = "warn"; text = `Click <b>Reconnect</b> to use ${fileName(dataFile.pending)}.${unsaved}`; }
+  else text = "No data file yet. Use <b>Save as…</b> to create one, or <b>Open file…</b> to load one." + unsaved;
+  $("fileDot").className = "dot" + (tone ? " " + tone : "");
+  $("fileStatus").innerHTML = text;
+  $("reconnect").hidden = !(dataFile.pending && !dataFile.handle);
+  $("saveFile").classList.toggle("dark", dirty);
+}
+
+const toJSON = list => JSON.stringify(list, null, 2);
+async function writeTo(handle, json) {
+  const writable = await handle.createWritable();
+  await writable.write(json);
+  await writable.close();
+}
+const download = (json, fileName) => downloadBlob(new Blob([json], { type: "application/json" }), fileName);
+/** Parse an events file's text. Throws SyntaxError (bad JSON) or Error (not a list). */
+function parseEventsText(text) {
+  const data = text.trim() ? JSON.parse(text) : [];
+  if (!Array.isArray(data)) throw new Error("That file isn't an events file.");
+  return data;
+}
+async function readFile(handle) {
+  replaceEvents(normalize(parseEventsText(await (await handle.getFile()).text())));
+}
+const hasWriteAccess = async h => (await h.requestPermission({ mode: "readwrite" })) === "granted";
+function useFile(handle) { dataFile.handle = handle; dataFile.pending = null; return storeHandle(handle); }
+
+/** Save as…: write to a new file (or download one) and make it the data file. Throws AbortError if cancelled. */
+async function saveAs(list = events, suggestedName = dataFile.handle?.name || "events.json") {
+  if (!CAN_SAVE_IN_PLACE) { download(toJSON(list), suggestedName); return; }
+  const handle = await window.showSaveFilePicker({ ...FILE_TYPES, suggestedName });
+  await writeTo(handle, toJSON(list));
+  await useFile(handle);
+}
+/** Save: write to the current data file; with no file yet, behaves like Save as…. */
+async function save() {
+  if (!dataFile.handle && dataFile.pending && await hasWriteAccess(dataFile.pending)) await useFile(dataFile.pending);
+  if (dataFile.handle) await writeTo(dataFile.handle, toJSON(events));
+  else await saveAs();
+}
+
+/** Run a file action: one at a time, with friendly errors. A closed picker is not an error. */
+async function runAction(action) {
+  if (busy) return;
+  busy = true;
+  try { await action(); }
+  catch (err) {
+    if (err?.name === "AbortError") return;
+    console.error(err);
+    updateStatus(err instanceof SyntaxError ? "That file isn't valid JSON." : "Something went wrong: " + esc(err?.message || err));
+  } finally { busy = false; }
+}
+
+$("saveFile").addEventListener("click", () => runAction(async () => { await save(); markSaved(); }));
+$("saveAsFile").addEventListener("click", () => runAction(async () => { await saveAs(); markSaved(); }));
+$("openFile").addEventListener("click", () => runAction(async () => {
+  if (dirty && !confirm("You have unsaved changes. Open another file and discard them?")) return;
+  const [handle] = await window.showOpenFilePicker(FILE_TYPES);
+  if (!await hasWriteAccess(handle)) return;
+  await readFile(handle);
+  await useFile(handle);
+  dataFile.lastSaved = null;
+  setDirty(false);
+  render();
+}));
+$("reconnect").addEventListener("click", () => runAction(async () => {
+  if (!await hasWriteAccess(dataFile.pending)) return;
+  await useFile(dataFile.pending);
+  if (!dirty) { await readFile(dataFile.handle); render(); } // never overwrite unsaved local changes
+  updateStatus();
+}));
+window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+
+/** On start-up, reconnect to the file used last time if the browser still allows it. */
+async function initDataFile() {
+  if (!CAN_SAVE_IN_PLACE) { $("openFile").hidden = true; updateStatus(); return; }
+  try {
+    const handle = await getStoredHandle();
+    if (handle) {
+      dataFile.pending = handle;
+      if ((await handle.queryPermission({ mode: "readwrite" })) === "granted") {
+        dataFile.handle = handle; dataFile.pending = null;
+        if (!dirty) { await readFile(handle); render(); }
+      }
+    }
+  } catch (err) {
+    console.warn("Could not restore the data file:", err);
+  }
+  updateStatus();
+}
+
+/* =====================================================================
+   7. Import a received file & merge
+   ===================================================================== */
+$("importFile").addEventListener("click", () => $("importInput").click());
+$("importInput").addEventListener("change", async ev => {
+  const file = ev.target.files[0];
+  ev.target.value = ""; // allow picking the same file again
+  if (!file) return;
+  try {
+    const data = parseEventsText(await file.text());
+    // Fresh ids so received events never clash with ours.
+    const list = normalize(data).map(e => ({ ...e, id: newId() }));
+    incoming = { name: file.name, events: list, skipped: data.length - list.length };
+  } catch {
+    incoming = { name: file.name, events: null, skipped: 0 };
+  }
+  renderImport();
+  $("importPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+});
+$("importPanel").addEventListener("click", e => {
+  const action = e.target.closest("[data-action]")?.dataset.action;
+  if (action === "cancel") { incoming = null; renderImport(); }
+  else if (action === "merge") runAction(merge);
+});
+
+function renderImport() {
+  const panel = $("importPanel");
+  panel.hidden = !incoming;
+  if (!incoming) return;
+  const title = `<h3>Received file: ${esc(incoming.name)}</h3>`;
+  if (!incoming.events) {
+    panel.innerHTML = `<div class="import-head"><div>${title}<p>This file isn't a valid events file.</p></div>
+      <button type="button" class="ghost" data-action="cancel">Close</button></div>`;
+    return;
+  }
+  const mine = new Set(events.map(repeatKey));
+  const repeats = incoming.events.filter(e => mine.has(repeatKey(e))).length;
+  const notes = [plural(incoming.events.length, "event"),
+    repeats && `${repeats} already in your list`,
+    incoming.skipped && `${plural(incoming.skipped, "invalid entry")} skipped`].filter(Boolean).join(" · ");
+  panel.innerHTML = `<div class="import-head">
+      <div>${title}<p>${notes}. Nothing changes until you merge.</p></div>
+      <div class="file-actions">
+        <button type="button" class="ghost" data-action="cancel">Cancel</button>
+        <button type="button" class="ghost dark" data-action="merge" ${incoming.events.length ? "" : "disabled"}>Merge into new file…</button>
+      </div>
+    </div>` +
+    (incoming.events.length
+      ? `<ul class="list">${[...incoming.events].sort(listOrder).map(e => rowHtml(e, { repeat: mine.has(repeatKey(e)) })).join("")}</ul>`
+      : '<div class="empty">This file has no events.</div>');
+}
+
+/** Ask about one repeated event. Resolves to { choice: "overwrite" | "discard" | "cancel", all }. */
+function askRepeat(mine, theirs, n, total) {
+  return new Promise(resolve => {
+    const dialog = $("dupDialog");
+    $("dupInfo").textContent = `Repeat ${n} of ${total}: this event is already in your list. Which version do you want to keep?`;
+    $("dupMine").innerHTML = `<ul class="list">${rowHtml(mine, { compact: true })}</ul>`;
+    $("dupTheirs").innerHTML = `<ul class="list">${rowHtml(theirs, { compact: true })}</ul>`;
+    $("dupAll").checked = false;
+    $("dupAll").parentElement.hidden = n === total;
+    dialog.returnValue = "";
+    dialog.addEventListener("close", () => resolve({ choice: dialog.returnValue || "cancel", all: $("dupAll").checked }), { once: true });
+    dialog.showModal();
+  });
+}
+
+/** Merge the received events into ours, asking about real repeats, then save to a new file. */
+async function merge() {
+  const merged = events.map(e => ({ ...e }));
+  const position = new Map(merged.map((e, i) => [repeatKey(e), i]));
+  const total = incoming.events.filter(e => position.has(repeatKey(e)) && !isIdentical(merged[position.get(repeatKey(e))], e)).length;
+  let asked = 0, choiceForAll = null;
+
+  for (const received of incoming.events) {
+    const key = repeatKey(received);
+    if (!position.has(key)) { position.set(key, merged.push(received) - 1); continue; }
+    const i = position.get(key);
+    if (isIdentical(merged[i], received)) continue; // exact copy: nothing to ask
+    asked++;
+    let choice = choiceForAll;
+    if (!choice) {
+      const answer = await askRepeat(merged[i], received, asked, total);
+      if (answer.choice === "cancel") return;
+      choice = answer.choice;
+      if (answer.all) choiceForAll = choice;
+    }
+    if (choice === "overwrite") merged[i] = { ...received, id: merged[i].id };
+  }
+
+  await saveAs(merged, "events-merged.json"); // cancelling the picker leaves everything unchanged
+  replaceEvents(merged);
+  markSaved();
+  incoming = null;
+  render();
+}
+
+/* =====================================================================
+   8. Map
+   ===================================================================== */
+let statePaths = null; // d3 selection, once the map has loaded
+
+function selectState(name) {
+  $("state").value = name;
+  statePaths?.classed("selected", d => d.properties.name === name);
+}
+function tintMap() {
+  const used = new Set(events.map(e => e.state));
+  statePaths?.classed("has-events", d => used.has(d.properties.name));
+}
+function showMapError() {
+  $("mapBox").innerHTML = '<div class="map-msg">The map could not load (offline?). Use the State list in the form.</div>';
+}
+function initMap() {
+  if (!window.d3 || !window.topojson) { showMapError(); return; } // CDN scripts failed: the rest of the app still works
+  d3.json(MAP_DATA_URL).then(us => {
+    const features = topojson.feature(us, us.objects.states).features.filter(f => Object.hasOwn(STATES, f.properties.name));
+    const path = d3.geoPath(d3.geoAlbersUsa().fitSize(MAP_SIZE, { type: "FeatureCollection", features }));
+    const tooltip = $("tooltip"), box = $("mapBox");
+    statePaths = d3.select("#map").selectAll("path").data(features).join("path")
+      .attr("class", "state").attr("d", path)
+      .on("mousemove", (ev, d) => {
+        const r = box.getBoundingClientRect();
+        tooltip.style.left = `${ev.clientX - r.left}px`;
+        tooltip.style.top = `${ev.clientY - r.top}px`;
+        tooltip.textContent = d.properties.name;
+        tooltip.style.opacity = 1;
+      })
+      .on("mouseleave", () => { tooltip.style.opacity = 0; })
+      .on("click", (ev, d) => { selectState(d.properties.name); $("name").focus(); });
+    selectState($("state").value);
+    tintMap();
+  }).catch(err => { console.warn("Map failed to load:", err); showMapError(); });
+}
+
+/* =====================================================================
+   9. Event form
+   ===================================================================== */
+let editingId = null; // id of the event loaded into the form for editing, or null when adding
+
+/** Read the form. Links are cleaned here; null means the link text was invalid. */
+function readForm() {
+  return {
+    seller: $("seller").value, state: $("state").value, name: $("name").value.trim(), month: $("month").value.trim(),
+    fm: $("fm").checked, trade: $("trade").checked,
+    regTracking: cleanUrl($("regTracking").value), regLink: cleanUrl($("regLink").value),
+    description: cleanText($("description").value, MAX_DESCRIPTION)
+  };
+}
+function validateForm(v) {
+  if (!SELLERS[v.seller]) return "Select a seller.";
+  if (!Object.hasOwn(STATES, v.state)) return "Select a state.";
+  if (!v.name) return "Give the event a name.";
+  if (!MONTH_RE.test(v.month)) return "Choose a month (YYYY-MM).";
+  if (v.regTracking === null) return "Registration tracking must be a web link (https://…).";
+  if (v.regLink === null) return "Registration link must be a web link (https://…).";
+  return "";
+}
+function showDetails(open) {
+  $("detailsFields").hidden = !open;
+  $("detailsToggle").setAttribute("aria-expanded", String(open));
+  $("detailsToggle").textContent = open ? "− Hide details" : "+ Add details";
+}
+/** Switch the form between "New event" and "Edit event". */
+function setFormMode(id) {
+  editingId = id;
+  const editing = id !== null;
+  $("formTitle").textContent = editing ? "Edit event" : "New event";
+  $("submitBtn").textContent = editing ? "Save changes" : "Add event";
+  $("cancelEdit").hidden = !editing;
+  $("editingBanner").hidden = !editing;
+}
+/** Clear the per-event fields (seller and state stay, which helps when adding several events). */
+function resetForm() {
+  ["name", "regTracking", "regLink", "description"].forEach(id => { $(id).value = ""; });
+  $("fm").checked = $("trade").checked = false;
+  $("error").textContent = "";
+  showDetails(false);
+  setFormMode(null);
+}
+function startEdit(id) {
+  const ev = events.find(e => e.id === id);
+  if (!ev) return;
+  $("seller").value = ev.seller;
+  selectState(ev.state);
+  $("name").value = ev.name;
+  $("month").value = ev.month;
+  $("fm").checked = ev.fm;
+  $("trade").checked = ev.trade;
+  $("regTracking").value = ev.regTracking;
+  $("regLink").value = ev.regLink;
+  $("description").value = ev.description;
+  showDetails(hasDetails(ev));
+  $("error").textContent = "";
+  setFormMode(id);
+  $("eventForm").scrollIntoView({ behavior: "smooth", block: "center" });
+  $("name").focus({ preventScroll: true });
+}
+
+$("detailsToggle").addEventListener("click", () => showDetails($("detailsFields").hidden));
+$("cancelEdit").addEventListener("click", resetForm);
+$("state").addEventListener("change", e => selectState(e.target.value));
+$("eventForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const values = readForm();
+  const error = validateForm(values);
+  $("error").textContent = error;
+  if (error) return;
+  if (editingId !== null && events.some(ev => ev.id === editingId)) {
+    events = events.map(ev => (ev.id === editingId ? { ...values, id: editingId } : ev));
+  } else {
+    events.push({ ...values, id: newId() });
+  }
+  markChanged();
+  resetForm();
+  render();
+  $("name").focus();
+});
+
+/* =====================================================================
+   10. Events list
+   ===================================================================== */
+/** One event row, shared by the list, the import preview and the repeat dialog. */
+function rowHtml(e, { removable = false, repeat = false, compact = false } = {}) {
+  const { year, month } = fromMonthIndex(monthIndex(e.month));
+  const tags = [
+    repeat && '<span class="tag repeat">Already in your list</span>',
+    e.fm && '<span class="tag">FM Supported</span>',
+    e.trade && '<span class="tag">Tradeshow</span>'
+  ].filter(Boolean).join("");
+  const lastCell = compact ? ""
+    : removable ? `<div class="row-actions">
+        <button type="button" class="edit" data-edit="${esc(e.id)}" aria-label="Edit ${esc(e.name)}">Edit</button>
+        <button type="button" class="remove" data-remove="${esc(e.id)}" aria-label="Remove ${esc(e.name)}">×</button></div>`
+    : "<div></div>";
+  const details = hasDetails(e) ? `<div class="ev-details">
+      ${e.regLink ? `<a href="${esc(e.regLink)}" target="_blank" rel="noopener noreferrer">Registration link ↗</a>` : ""}
+      ${e.regTracking ? `<a href="${esc(e.regTracking)}" target="_blank" rel="noopener noreferrer">Registration tracking ↗</a>` : ""}
+      ${e.description ? `<span class="desc" title="${esc(e.description)}">${esc(e.description)}</span>` : ""}
+    </div>` : "";
+  return `<li style="--c:${colorOf(e)}">
+    <div class="badge" title="${esc(e.state)}">${STATES[e.state]}</div>
+    <div><span class="ev-name">${esc(e.name)}</span>${tags ? `<span class="tags">${tags}</span>` : ""}
+      <div class="ev-seller"><i class="chip" aria-hidden="true"></i>${esc(sellerName(e))}</div>${details}</div>
+    <div class="ev-month">${MONTHS[month - 1]} ${year}</div>
+    ${lastCell}
+  </li>`;
+}
+function renderList() {
+  $("count").textContent = `02 — ${plural(events.length, "event")}`;
+  $("list").innerHTML = events.length
+    ? `<ul class="list">${[...events].sort(listOrder).map(e => rowHtml(e, { removable: true })).join("")}</ul>`
+    : '<div class="empty">No events yet. Select a state on the map to add one.</div>';
+}
+$("list").addEventListener("click", e => {
+  const edit = e.target.closest("[data-edit]");
+  if (edit) { startEdit(edit.dataset.edit); return; }
+  const remove = e.target.closest("[data-remove]");
+  if (!remove) return;
+  const id = remove.dataset.remove;
+  events = events.filter(ev => ev.id !== id);
+  if (editingId === id) resetForm(); // the event being edited is gone
+  markChanged();
+  render();
+});
+
+/* =====================================================================
+   11. Calendar (slide 12 layout): one quarter or the full fiscal year
+   ===================================================================== */
+const saveView = () => storage.set(STORAGE_KEYS.view, view);
+$("chart").addEventListener("click", e => {
+  if (e.target.closest("#exportPng")) { exportCalendarPng(); return; }
+  const tab = e.target.closest("[data-period]");
+  if (!tab) return;
+  view.period = tab.dataset.period;
+  saveView(); renderChart();
+});
+
+/** Save the current calendar view (title, legend, full grid) as a PNG image. */
+async function exportCalendarPng() {
+  const target = $("calExport"), button = $("exportPng"), message = $("exportMsg");
+  if (!target || button.disabled) return;
+  hideCard(true);
+  button.disabled = true;
+  button.textContent = "Exporting…";
+  message.textContent = "";
+  try {
+    await loadScript(HTML2CANVAS_URL);
+    await document.fonts?.ready;
+    // Widen the capture area to the grid's full width so no columns are cut off.
+    const grid = target.querySelector(".grid");
+    const padding = 28;
+    const width = Math.max(target.clientWidth, grid ? grid.scrollWidth : 0) + padding * 2;
+    target.querySelector(".export-note").textContent = `Sales Events · exported ${new Date().toLocaleDateString()}`;
+    target.style.width = `${width}px`;
+    target.classList.add("exporting");
+    let canvas;
+    try {
+      canvas = await window.html2canvas(target, { scale: 2, backgroundColor: "#ffffff", logging: false, windowWidth: Math.max(1280, width) });
+    } finally {
+      target.classList.remove("exporting");
+      target.style.width = "";
+    }
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("The image could not be created.");
+    const period = view.period === "FY" ? "full-year" : view.period;
+    downloadBlob(blob, `FY${shortYear(view.fy)}-${period}-events.png`);
+  } catch (err) {
+    console.error(err);
+    message.textContent = err?.message || "Export failed.";
+  } finally {
+    button.disabled = false;
+    button.textContent = "Export PNG";
+  }
+}
+$("chart").addEventListener("change", e => {
+  if (e.target.id !== "fySelect") return;
+  view.fy = Number(e.target.value);
+  saveView(); renderChart();
+});
+
+/** Make sure the saved view points at a year and period that exist. */
+function resolveView() {
+  const current = currentFiscalYear();
+  const years = [...new Set([...events.map(e => fiscalYearOf(e.month)), current])].sort((a, b) => a - b);
+  if (!years.includes(view.fy)) {
+    view.fy = events.some(e => fiscalYearOf(e.month) === current) ? current : Math.max(...events.map(e => fiscalYearOf(e.month)));
+  }
+  if (!PERIODS.includes(view.period)) view.period = "FY";
+  return years;
+}
+
+function renderChart() {
+  const el = $("chart");
+  hideCard(true); // the pills are about to be replaced
+  if (!events.length) { el.innerHTML = '<div class="empty">The calendar appears once you add an event.</div>'; return; }
+
+  const years = resolveView();
+  const isFullYear = view.period === "FY";
+  const range = periodRange(view.fy, view.period);
+  const columns = Array.from({ length: range.length }, (_, k) => range.start + k);
+  const inView = events.filter(e => inRange(e.month, range));
+  const countIn = period => events.filter(e => inRange(e.month, periodRange(view.fy, period))).length;
+  const periodLabel = isFullYear ? "Full Year" : view.period;
+
+  const tabs = PERIODS.map(p => {
+    const active = view.period === p;
+    return `<button type="button" role="tab" data-period="${p}" class="${active ? "active" : ""}" aria-selected="${active}">
+      ${p === "FY" ? "Full year" : p}<span class="seg-n" aria-label="${plural(countIn(p), "event")}">${countIn(p)}</span></button>`;
+  }).join("");
+  const yearOptions = years.map(y => `<option value="${y}" ${y === view.fy ? "selected" : ""}>FY${shortYear(y)}</option>`).join("");
+  const legendSellers = [...new Set(inView.map(sellerName))].sort(bySellerName)
+    .map(s => `<span><i class="chip" style="--c:${sellerColor(s)}" aria-hidden="true"></i>${esc(s)}</span>`).join("");
+
+  let html = `<div class="cal-controls">
+      <div class="seg" role="tablist" aria-label="Calendar period">${tabs}</div>
+      <div class="cal-tools">
+        <span class="export-msg" id="exportMsg" role="status"></span>
+        <label class="fy-pick">Fiscal year <select id="fySelect">${yearOptions}</select></label>
+        <button type="button" class="ghost dark" id="exportPng" ${inView.length ? "" : "disabled"}>Export PNG</button>
+      </div>
+    </div>
+    <div class="cal-export" id="calExport">
+    <div class="chart-top">
+      <h3 class="chart-title">FY${shortYear(view.fy)} Events: ${periodLabel}</h3>
+      <div class="legend">
+        ${legendSellers}
+        <span><em>Italic text</em> = Tradeshow</span>
+        <span><i class="swatch" aria-hidden="true"></i> Dashed border = FM Supported</span>
+      </div>
+    </div>`;
+
+  if (!inView.length) {
+    el.innerHTML = html + `<div class="empty">No events in ${isFullYear ? "this fiscal year" : `${view.period} of FY${shortYear(view.fy)}`}.</div></div>`;
+    return;
+  }
+
+  // Group once: one row per seller + state (sorted by seller, then state), events bucketed by month.
+  const rows = new Map();
+  for (const e of inView) {
+    const seller = sellerName(e), rowKey = `${seller}|${e.state}`;
+    if (!rows.has(rowKey)) rows.set(rowKey, { seller, state: e.state, byMonth: new Map() });
+    const byMonth = rows.get(rowKey).byMonth, i = monthIndex(e.month);
+    if (!byMonth.has(i)) byMonth.set(i, []);
+    byMonth.get(i).push(e);
+  }
+  const sortedRows = [...rows.values()].sort((a, b) => bySellerName(a.seller, b.seller) || a.state.localeCompare(b.state));
+
+  html += `<div class="chart-scroll"><div class="grid" style="grid-template-columns: 160px repeat(${columns.length}, minmax(${isFullYear ? 110 : 140}px, 1fr))">
+    <div class="corner"></div>`;
+  for (const i of columns) {
+    const { year, month } = fromMonthIndex(i);
+    html += `<div class="cell head">${MONTHS[month - 1]}${isFullYear ? ` ’${shortYear(year)}` : ""}</div>`;
+  }
+  for (const row of sortedRows) {
+    html += `<div class="cell row" style="--c:${sellerColor(row.seller)}" title="${esc(row.seller)}">${esc(row.state)}</div>`;
+    for (const i of columns) {
+      const cellEvents = (row.byMonth.get(i) || []).sort((a, b) => a.name.localeCompare(b.name));
+      html += `<div class="cell body">${cellEvents.map(e =>
+        `<div class="pill${e.fm ? " fm" : ""}${e.trade ? " trade" : ""}" style="--c:${colorOf(e)}" data-event="${esc(e.id)}" tabindex="0" role="button" aria-label="${esc(e.name)}: show details">${esc(e.name)}</div>`
+      ).join("")}</div>`;
+    }
+  }
+  // Close grid + scroll wrapper, add the export-only footnote, close the export area.
+  el.innerHTML = html + '</div></div><div class="export-note"></div></div>';
+}
+
+/* =====================================================================
+   12. Calendar: floating event card
+   Hover or focus an event to preview its details; click (or Enter) pins the card so links can be clicked.
+   ===================================================================== */
+const card = $("eventCard");
+let cardFor = null;   // pill element the card belongs to
+let cardPinned = false;
+
+function cardHtml(e) {
+  const { year, month } = fromMonthIndex(monthIndex(e.month));
+  const link = (url, text) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)} ↗</a>`;
+  const tags = [e.fm && '<span class="tag">FM Supported</span>', e.trade && '<span class="tag">Tradeshow</span>'].filter(Boolean).join("");
+  const rows = [
+    e.regLink && `<dt>Registration</dt><dd>${link(e.regLink, "Open registration page")}</dd>`,
+    e.regTracking && `<dt>Tracking</dt><dd>${link(e.regTracking, "Open tracking sheet")}</dd>`
+  ].filter(Boolean).join("");
+  return `<div class="bar"></div>
+    <button type="button" class="close" aria-label="Close details">×</button>
+    <div class="body">
+      <h4>${esc(e.name)}</h4>
+      <div class="meta"><i class="chip" aria-hidden="true"></i>${esc(sellerName(e))} · ${esc(e.state)} · ${MONTHS[month - 1]} ${year}</div>
+      ${tags ? `<div class="tags">${tags}</div>` : ""}
+      ${e.description ? `<p class="desc">${esc(e.description)}</p>` : ""}
+      ${rows ? `<dl>${rows}</dl>` : ""}
+      ${hasDetails(e) ? "" : '<p class="none">No details yet. Use Edit in the Events list to add them.</p>'}
+      <div class="hint">${cardPinned ? "Press Esc or click outside to close." : "Click the event to pin this card."}</div>
+    </div>`;
+}
+/** Place the card below the pill, or above it when there's no room; keep it on screen. */
+function positionCard(pill) {
+  const r = pill.getBoundingClientRect(), gap = 8, margin = 12;
+  const w = card.offsetWidth, h = card.offsetHeight;
+  let top = r.bottom + gap;
+  if (top + h > window.innerHeight - margin && r.top - gap - h > margin) top = r.top - gap - h;
+  const left = Math.min(Math.max(margin, r.left + r.width / 2 - w / 2), window.innerWidth - w - margin);
+  card.style.top = `${Math.max(margin, top)}px`;
+  card.style.left = `${left}px`;
+}
+function showCard(pill, pin = false) {
+  const ev = events.find(e => e.id === pill.dataset.event);
+  if (!ev) return;
+  if (cardFor && cardFor !== pill) cardFor.classList.remove("active");
+  cardFor = pill;
+  cardPinned = pin;
+  card.style.setProperty("--c", colorOf(ev));
+  card.innerHTML = cardHtml(ev);
+  card.classList.toggle("pinned", pin);
+  pill.classList.toggle("active", pin);
+  pill.setAttribute("aria-expanded", String(pin));
+  card.hidden = false;
+  positionCard(pill);
+}
+/** Hide the card. A pinned card only closes when forced (Esc, outside click, re-render). */
+function hideCard(force = false) {
+  if (card.hidden || (cardPinned && !force)) return;
+  cardFor?.classList.remove("active");
+  cardFor?.removeAttribute("aria-expanded");
+  card.hidden = true;
+  cardFor = null;
+  cardPinned = false;
+}
+
+const pillOf = target => target.closest?.(".pill[data-event]");
+$("chart").addEventListener("mouseover", e => { const p = pillOf(e.target); if (p && !cardPinned) showCard(p); });
+$("chart").addEventListener("mouseout", e => {
+  const p = pillOf(e.target);
+  if (p && !p.contains(e.relatedTarget)) hideCard();
+});
+$("chart").addEventListener("focusin", e => { const p = pillOf(e.target); if (p && !cardPinned) showCard(p); });
+$("chart").addEventListener("focusout", e => { if (pillOf(e.target) && !card.contains(e.relatedTarget)) hideCard(); });
+$("chart").addEventListener("click", e => {
+  const p = pillOf(e.target);
+  if (!p) return;
+  if (cardPinned && cardFor === p) hideCard(true); else showCard(p, true);
+});
+$("chart").addEventListener("keydown", e => {
+  const p = pillOf(e.target);
+  if (p && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); showCard(p, true); }
+});
+card.addEventListener("click", e => { if (e.target.closest(".close")) { const p = cardFor; hideCard(true); p?.focus(); } });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !card.hidden) { const p = cardFor; hideCard(true); p?.focus(); }
+});
+document.addEventListener("click", e => {
+  if (cardPinned && !card.contains(e.target) && !pillOf(e.target)) hideCard(true);
+});
+window.addEventListener("scroll", () => hideCard(true), { passive: true });
+window.addEventListener("resize", () => hideCard(true));
+
+/* =====================================================================
+   13. Start-up
+   ===================================================================== */
+function render() {
+  if (editingId !== null && !events.some(e => e.id === editingId)) resetForm(); // edited event was replaced (open/merge)
+  renderList(); renderChart(); tintMap(); renderImport();
+}
+
+fillSelect($("seller"), Object.keys(SELLERS));
+fillSelect($("state"), Object.keys(STATES));
+render();
+updateStatus();
+initMap();
+initDataFile();
+})();
+</script>
+</body>
+</html>
